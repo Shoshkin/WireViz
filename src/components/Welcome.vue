@@ -1,10 +1,12 @@
 <script setup>
-import { computed, reactive } from "vue";
+import { computed, reactive, onMounted, watch } from "vue";
 import PcapFileInput from "../PcapFileInput.vue";
-import { manager } from "../globals";
+import { manager, autoLoadAttempted, markAutoLoadAttempted } from "../globals";
 
 const state = reactive({
   downloadingExample: false,
+  downloadingPcap: false,
+  pcapFetchError: null,
 
   // computed
   statusText: null,
@@ -22,9 +24,80 @@ const loadDemo = (event) => {
     });
 };
 
+const fetchAndOpen = (url) => {
+  if (state.downloadingPcap) return;
+  state.downloadingPcap = true;
+  state.pcapFetchError = null;
+  
+  fetch("pcaps/" + url)
+    .then((response) => {
+      console.log(response)
+      if (!response.ok) {
+        throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+      }
+      return response.arrayBuffer();
+    })
+    .then((buffer) => {
+      state.downloadingPcap = false;
+      const name = (() => {
+        try {
+          const u = new URL(url, window.location.href);
+          const last = u.pathname.split("/").filter(Boolean).pop();
+          return last || "capture.pcapng";
+        } catch (_) {
+          return "capture.pcapng";
+        }
+      })();
+
+      const file = new File([buffer], name);
+      manager.openFile(file);
+    })
+    .catch((error) => {
+      state.downloadingPcap = false;
+      state.pcapFetchError = {
+        filename: url,
+        error: error.message || 'Network error',
+      };
+    });
+};
+
+onMounted(() => {
+  // Only auto-load on first mount, not when returning after closing a file
+  if (autoLoadAttempted) {
+    return;
+  }
+  
+  const params = new URLSearchParams(window.location.search);
+  const pcap = params.get("pcap");
+  if (!pcap) return;
+  
+  markAutoLoadAttempted();
+  
+  if (manager.canOpenFile) {
+    fetchAndOpen(pcap);
+    return;
+  }
+  
+  const stop = watch(
+    () => manager.canOpenFile,
+    (ready) => {
+      if (!ready) return;
+      stop();
+      fetchAndOpen(pcap);
+    },
+    { immediate: true }
+  );
+});
+
 state.statusText = computed(() => {
   if (state.downloadingExample) return "Please wait: downloading example...";
+  if (state.downloadingPcap) return "Please wait: downloading pcap...";
   if (manager.activeFile) return "Please wait: opening file...";
+
+  if (state.pcapFetchError) {
+    const { error, filename } = state.pcapFetchError;
+    return `Error fetching pcap ${filename}: ${error}`;
+  }
 
   if (manager.lastFileOpenError) {
     const { error, filename } = manager.lastFileOpenError;

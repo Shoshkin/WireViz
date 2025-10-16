@@ -1,0 +1,34 @@
+services:
+  # Frontend - Wireview web app served by Nginx
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - pcap-service
+    networks:
+      - wireview-network
+
+  # Backend - Node.js service that fetches pcaps from SMB
+  pcap-service:
+    build:
+      context: ./pcap-service
+      dockerfile: Dockerfile
+    environment:
+      - PORT=3000
+      # SMB configuration - points to mock SMB server for testing
+      # Note: Use double backslashes in YAML
+      - SMB_SHARE=\\\\smb-server\\share
+      - SMB_DOMAIN=WORKGROUP
+      - SMB_USERNAME=testuser
+      - SMB_PASSWORD=testpass
+      - SMB_PATH=/pcaps
+    networks:
+      - wireview-network
+    restart: unless-stopped
+
+networks:
+  wireview-network:
+    driver: bridge
